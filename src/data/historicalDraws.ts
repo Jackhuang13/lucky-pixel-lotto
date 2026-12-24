@@ -1,5 +1,10 @@
 import { GameType, HistoricalDraw } from '../types/lottery';
-import { GAME_CONFIG } from '../engine/lotteryEngine';
+import { GAME_CONFIG, secureRandomInt } from '../engine/lotteryEngine';
+
+export const MAX_IMPORT_CHARS = 50_000;
+export const MAX_IMPORT_LINES = 200;
+export const MAX_PERIOD_LENGTH = 24;
+export const MAX_CUSTOM_DRAWS_PER_GAME = 200;
 
 /**
  * Deterministic PRNG (Mulberry32) so bundled historical archives remain consistent across reloads
@@ -101,16 +106,16 @@ export function generateVirtualDraw(game: GameType, nextPeriodLabel: string): Hi
   const cfg = GAME_CONFIG[game];
   const picked = new Set<number>();
   while (picked.size < 6) {
-    picked.add(Math.floor(Math.random() * cfg.zone1Max) + 1);
+    picked.add(secureRandomInt(cfg.zone1Max) + 1);
   }
   const zone1 = Array.from(picked).sort((a, b) => a - b);
   let zone2: number;
   if (game === 'power') {
-    zone2 = Math.floor(Math.random() * cfg.zone2Max) + 1;
+    zone2 = secureRandomInt(cfg.zone2Max) + 1;
   } else {
-    zone2 = Math.floor(Math.random() * cfg.zone2Max) + 1;
+    zone2 = secureRandomInt(cfg.zone2Max) + 1;
     while (picked.has(zone2)) {
-      zone2 = Math.floor(Math.random() * cfg.zone2Max) + 1;
+      zone2 = secureRandomInt(cfg.zone2Max) + 1;
     }
   }
   return {
@@ -131,18 +136,21 @@ export function generateVirtualDraw(game: GameType, nextPeriodLabel: string): Hi
 export function parseImportedDraws(
   rawText: string,
   game: GameType
-): { draws: HistoricalDraw[]; errors: number } {
+): { draws: HistoricalDraw[]; errors: number; truncated: boolean } {
   const cfg = GAME_CONFIG[game];
-  const lines = rawText
+  const boundedText = typeof rawText === 'string' ? rawText.slice(0, MAX_IMPORT_CHARS) : '';
+  const allLines = boundedText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+  const truncated = rawText.length > MAX_IMPORT_CHARS || allLines.length > MAX_IMPORT_LINES;
+  const lines = allLines.slice(0, MAX_IMPORT_LINES);
 
   const draws: HistoricalDraw[] = [];
   let errors = 0;
 
   lines.forEach((line, idx) => {
-    const tokens = line.match(/\d+/g);
+    const tokens = line.match(/\d{1,24}/g);
     if (!tokens || tokens.length < 7) {
       errors += 1;
       return;
@@ -151,9 +159,9 @@ export function parseImportedDraws(
     let period = `自訂-${String(idx + 1).padStart(2, '0')}`;
     let nums: number[];
 
-    // If first token is 6+ digits (e.g. 115000103), treat it as period ID
+    // If first token is 6+ digits (e.g. 115000103), treat it as period ID (bounded length)
     if (tokens.length >= 8 && tokens[0].length >= 6) {
-      period = tokens[0];
+      period = tokens[0].slice(0, MAX_PERIOD_LENGTH);
       nums = tokens.slice(1, 8).map(Number);
     } else {
       nums = tokens.slice(0, 7).map(Number);
@@ -163,11 +171,14 @@ export function parseImportedDraws(
     const z2 = nums[6];
 
     const z1Set = new Set(z1);
-    const validZ1 = z1Set.size === 6 && z1.every((n) => n >= 1 && n <= cfg.zone1Max);
+    const validZ1 =
+      z1Set.size === 6 &&
+      z1.every((n) => Number.isInteger(n) && n >= 1 && n <= cfg.zone1Max);
     const validZ2 =
-      game === 'power'
+      Number.isInteger(z2) &&
+      (game === 'power'
         ? z2 >= 1 && z2 <= cfg.zone2Max
-        : z2 >= 1 && z2 <= cfg.zone2Max && !z1Set.has(z2);
+        : z2 >= 1 && z2 <= cfg.zone2Max && !z1Set.has(z2));
 
     if (!validZ1 || !validZ2) {
       errors += 1;
@@ -183,5 +194,5 @@ export function parseImportedDraws(
     });
   });
 
-  return { draws, errors };
+  return { draws, errors, truncated };
 }

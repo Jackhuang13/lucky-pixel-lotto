@@ -173,6 +173,47 @@ export function evaluateFilterRules(
   };
 }
 
+/**
+ * Cryptographically strong uniform random integer in [0, maxExclusive).
+ * Uses rejection sampling over Uint32Array to avoid modulo bias.
+ */
+export function secureRandomInt(maxExclusive: number): number {
+  const max = Math.floor(maxExclusive);
+  if (!Number.isFinite(max) || max <= 1) return 0;
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const uint32Max = 0x100000000;
+    const limit = uint32Max - (uint32Max % max);
+    const buf = new Uint32Array(1);
+    let value = 0;
+    do {
+      cryptoObj.getRandomValues(buf);
+      value = buf[0];
+    } while (value >= limit);
+    return value % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
+export function secureRandomFloat(): number {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    cryptoObj.getRandomValues(buf);
+    return buf[0] / 0x100000000;
+  }
+  return Math.random();
+}
+
+export function secureRandomId(prefix: string): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return `${prefix}_${cryptoObj.randomUUID()}`;
+  }
+  const suffix = secureRandomInt(0x100000000).toString(36).padStart(7, '0');
+  return `${prefix}_${Date.now()}_${suffix}`;
+}
+
 function pickRandomUnique(max: number, count: number, weightedPool?: number[]): number[] {
   const chosen = new Set<number>();
   // If preferring hot numbers, gently boost sampling probability of hot numbers (not forcing all 6)
@@ -185,12 +226,12 @@ function pickRandomUnique(max: number, count: number, weightedPool?: number[]): 
       }
     }
     while (chosen.size < count) {
-      const idx = Math.floor(Math.random() * pool.length);
+      const idx = secureRandomInt(pool.length);
       chosen.add(pool[idx]);
     }
   } else {
     while (chosen.size < count) {
-      chosen.add(Math.floor(Math.random() * max) + 1);
+      chosen.add(secureRandomInt(max) + 1);
     }
   }
   return Array.from(chosen).sort((a, b) => a - b);
@@ -214,29 +255,42 @@ export function generateTickets(
   hotZone2: number[] = []
 ): GenerateResult {
   const cfg = GAME_CONFIG[game];
+  const safeCount = Math.max(1, Math.min(20, Math.floor(Number.isFinite(count) ? count : 1)));
   const tickets: LotteryTicket[] = [];
   const seenKeys = new Set<string>();
   let totalAttempts = 0;
   let relaxedWarning = false;
   const maxAttemptsPerTicket = 25000;
+  const theoreticalMinSum = (cfg.zone1Count * (cfg.zone1Count + 1)) / 2;
+  const theoreticalMaxSum =
+    cfg.zone1Count * cfg.zone1Max - (cfg.zone1Count * (cfg.zone1Count - 1)) / 2;
+  const impossibleSumRange =
+    filters.enableSumRange &&
+    (!Number.isFinite(filters.minSum) ||
+      !Number.isFinite(filters.maxSum) ||
+      filters.minSum > filters.maxSum ||
+      filters.maxSum < theoreticalMinSum ||
+      filters.minSum > theoreticalMaxSum);
 
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < safeCount; i++) {
     let found: number[] | null = null;
-    for (let attempt = 0; attempt < maxAttemptsPerTicket; attempt++) {
-      totalAttempts += 1;
-      const candidate = pickRandomUnique(
-        cfg.zone1Max,
-        cfg.zone1Count,
-        filters.preferHotNumbers ? hotZone1 : undefined
-      );
-      const key = candidate.join('-');
-      if (seenKeys.has(key)) continue;
+    if (!impossibleSumRange) {
+      for (let attempt = 0; attempt < maxAttemptsPerTicket; attempt++) {
+        totalAttempts += 1;
+        const candidate = pickRandomUnique(
+          cfg.zone1Max,
+          cfg.zone1Count,
+          filters.preferHotNumbers ? hotZone1 : undefined
+        );
+        const key = candidate.join('-');
+        if (seenKeys.has(key)) continue;
 
-      const check = evaluateFilterRules(candidate, game, filters);
-      if (check.passedAll) {
-        found = candidate;
-        seenKeys.add(key);
-        break;
+        const check = evaluateFilterRules(candidate, game, filters);
+        if (check.passedAll) {
+          found = candidate;
+          seenKeys.add(key);
+          break;
+        }
       }
     }
 
@@ -244,7 +298,9 @@ export function generateTickets(
     if (!found) {
       relaxedWarning = true;
       let fallback = pickRandomUnique(cfg.zone1Max, cfg.zone1Count);
-      while (seenKeys.has(fallback.join('-'))) {
+      let fallbackAttempts = 0;
+      while (seenKeys.has(fallback.join('-')) && fallbackAttempts < 500) {
+        fallbackAttempts += 1;
         fallback = pickRandomUnique(cfg.zone1Max, cfg.zone1Count);
       }
       found = fallback;
@@ -253,15 +309,15 @@ export function generateTickets(
 
     let zone2: number | null = null;
     if (cfg.hasZone2InTicket) {
-      if (filters.preferHotNumbers && hotZone2.length > 0 && Math.random() < 0.6) {
-        zone2 = hotZone2[Math.floor(Math.random() * hotZone2.length)];
+      if (filters.preferHotNumbers && hotZone2.length > 0 && secureRandomFloat() < 0.6) {
+        zone2 = hotZone2[secureRandomInt(hotZone2.length)];
       } else {
-        zone2 = Math.floor(Math.random() * cfg.zone2Max) + 1;
+        zone2 = secureRandomInt(cfg.zone2Max) + 1;
       }
     }
 
     tickets.push({
-      id: `tk_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
+      id: secureRandomId('tk'),
       game,
       zone1: found,
       zone2,

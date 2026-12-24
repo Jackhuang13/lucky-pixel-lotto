@@ -44,7 +44,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
           role="checkbox"
           aria-checked={checked}
           onClick={onToggle}
-          className={`mt-0.5 shrink-0 w-10 h-10 flex items-center justify-center pixel-btn-sm cursor-pointer ${
+          className={`mt-0.5 shrink-0 w-11 h-11 flex items-center justify-center pixel-btn-sm cursor-pointer ${
             checked
               ? 'bg-[#48A868] text-[#FFFDF7]'
               : 'bg-[#FFFDF7] text-transparent hover:bg-[#F7EBD2]'
@@ -82,7 +82,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             soundEngine.playClick();
             onResetDefaults();
           }}
-          className="min-h-[40px] px-3 py-1.5 bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[44px] min-w-[44px] px-3 py-1.5 bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           計畫預設
@@ -137,11 +137,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                     minSum: Math.max(21, Math.min(maxPossibleSum, Number(e.target.value) || 21)),
                   })
                 }
-                className="w-12 bg-[#FFFDF7] border border-[#3E2A1E] px-1 py-0.5 text-center font-bold text-[#3E2A1E]"
+                className="w-16 min-h-[44px] bg-[#FFFDF7] border border-[#3E2A1E] px-1 py-1 text-center font-bold text-[#3E2A1E]"
               />
             </label>
             <span className="font-bold text-[#3E2A1E]">～</span>
-            <label className="flex items-center gap-1.5 bg-[#F6E9CE] px-2.5 py-1.5 border-2 border-[#3E2A1E]">
+            <label className="flex items-center gap-1.5 bg-[#F6E9CE] px-2.5 py-1 border-2 border-[#3E2A1E]">
               <span>上限</span>
               <input
                 type="number"
@@ -154,7 +154,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                     maxSum: Math.max(26, Math.min(maxPossibleSum, Number(e.target.value) || maxPossibleSum)),
                   })
                 }
-                className="w-12 bg-[#FFFDF7] border border-[#3E2A1E] px-1 py-0.5 text-center font-bold text-[#3E2A1E]"
+                className="w-16 min-h-[44px] bg-[#FFFDF7] border border-[#3E2A1E] px-1 py-1 text-center font-bold text-[#3E2A1E]"
               />
             </label>
           </div>
@@ -191,7 +191,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                   oddEvenMode: opt.id as FilterOptions['oddEvenMode'],
                 });
               }}
-              className={`min-h-[42px] px-2 py-1 text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] px-2 py-1 text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer ${
                 filters.oddEvenMode === opt.id
                   ? 'bg-[#48A868] text-[#FFFDF7]'
                   : 'bg-[#FFFDF7] text-[#5C412D] hover:bg-[#FCECC9]'
@@ -227,7 +227,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                   bigSmallMode: opt.id as FilterOptions['bigSmallMode'],
                 });
               }}
-              className={`min-h-[42px] px-2 py-1 text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] px-2 py-1 text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer ${
                 filters.bigSmallMode === opt.id
                   ? 'bg-[#48A868] text-[#FFFDF7]'
                   : 'bg-[#FFFDF7] text-[#5C412D] hover:bg-[#FCECC9]'

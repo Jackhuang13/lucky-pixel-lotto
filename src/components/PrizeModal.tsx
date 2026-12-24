@@ -59,7 +59,7 @@ export const PrizeModal: React.FC<PrizeModalProps> = ({
               onClose();
             }}
             aria-label="關閉視窗"
-            className="min-w-[40px] min-h-[40px] bg-[#FCECC9] flex items-center justify-center pixel-btn-sm cursor-pointer"
+            className="min-w-[44px] min-h-[44px] bg-[#FCECC9] flex items-center justify-center pixel-btn-sm cursor-pointer"
           >
             <X className="w-5 h-5 text-[#3E2A1E]" />
           </button>

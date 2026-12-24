@@ -12,6 +12,7 @@ import {
   evaluateFilterRules,
   GAME_CONFIG,
   padNum,
+  secureRandomId,
 } from '../engine/lotteryEngine';
 import { TicketBallRow } from './TicketBallRow';
 import { soundEngine } from '../audio/soundEngine';
@@ -47,6 +48,7 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
   const [subView, setSubView] = useState<'vault' | 'manual'>('vault');
   const [checkPeriodsN, setCheckPeriodsN] = useState<number>(Math.min(30, draws.length));
   const [checkResults, setCheckResults] = useState<TicketCheckSummary[] | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   // Manual pick state
   const [pickedZ1, setPickedZ1] = useState<number[]>([]);
@@ -74,7 +76,7 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
     if (game === 'power' && pickedZ2 === null) return;
 
     const newTicket: LotteryTicket = {
-      id: `manual_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: secureRandomId('manual'),
       game,
       zone1: [...pickedZ1].sort((a, b) => a - b),
       zone2: game === 'power' ? pickedZ2 : null,
@@ -157,18 +159,18 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
                 setPickedZ1([]);
                 setPickedZ2(null);
               }}
-              className="min-h-[38px] px-3 bg-[#FCECC9] text-[#3E2A1E] text-xs font-bold pixel-btn-sm cursor-pointer"
+              className="min-h-[44px] min-w-[44px] px-3 bg-[#FCECC9] text-[#3E2A1E] text-xs font-bold pixel-btn-sm cursor-pointer"
             >
               清空重選
             </button>
           </div>
 
-          {/* Zone 1 Number Grid (44px friendly touch buttons) */}
+          {/* Zone 1 Number Grid (>=44px touch targets) */}
           <div>
             <div className="text-xs font-bold text-[#5C412D] mb-2">
               第一區（點選 6 個號碼，01~{cfg.zone1Max}）
             </div>
-            <div className="grid grid-cols-7 sm:grid-cols-8 gap-1.5">
+            <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5">
               {Array.from({ length: cfg.zone1Max }, (_, i) => i + 1).map((num) => {
                 const selected = pickedZ1.includes(num);
                 const disabled = !selected && pickedZ1.length >= 6;
@@ -178,7 +180,7 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
                     type="button"
                     disabled={disabled}
                     onClick={() => toggleZ1(num)}
-                    className={`min-h-[40px] text-xs font-bold tabular-nums pixel-btn-sm cursor-pointer ${
+                    className={`min-h-[44px] min-w-[44px] text-xs font-bold tabular-nums pixel-btn-sm cursor-pointer ${
                       selected
                         ? 'bg-[#FFD166] text-[#3E2A1E]'
                         : disabled
@@ -199,7 +201,7 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
               <div className="text-xs font-bold text-[#B84B39] mb-2">
                 第二區（點選 1 個紅球，01~08）
               </div>
-              <div className="grid grid-cols-8 gap-1.5">
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
                 {Array.from({ length: 8 }, (_, i) => i + 1).map((num) => {
                   const selected = pickedZ2 === num;
                   return (
@@ -210,7 +212,7 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
                         soundEngine.playClick();
                         setPickedZ2(selected ? null : num);
                       }}
-                      className={`min-h-[42px] text-xs font-bold tabular-nums pixel-btn-sm cursor-pointer ${
+                      className={`min-h-[44px] min-w-[44px] text-xs font-bold tabular-nums pixel-btn-sm cursor-pointer ${
                         selected
                           ? 'bg-[#E85D4A] text-[#FFFDF7]'
                           : 'bg-[#FFFDF7] text-[#B84B39] hover:bg-[#FADBD8]'
@@ -290,7 +292,7 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
                   onVirtualDrawCheck();
                 }}
                 disabled={gameTickets.length === 0}
-                className="min-h-[40px] px-3 bg-[#FCECC9] hover:bg-[#F5DFAD] disabled:opacity-50 text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                className="min-h-[44px] px-3 bg-[#FCECC9] hover:bg-[#F5DFAD] disabled:opacity-50 text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1 whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 模擬開獎對獎
@@ -313,7 +315,7 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
                         soundEngine.playClick();
                         setCheckPeriodsN(n);
                       }}
-                      className={`min-h-[42px] text-xs font-bold tabular-nums pixel-btn-sm cursor-pointer ${
+                      className={`min-h-[44px] text-xs font-bold tabular-nums pixel-btn-sm cursor-pointer ${
                         effectiveN === n
                           ? 'bg-[#F5B041] text-[#3E2A1E]'
                           : 'bg-[#FFFDF7] text-[#3E2A1E] hover:bg-[#FCECC9]'
@@ -370,20 +372,46 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
                           <span aria-hidden="true"> · </span>
                           <span>{tk.source === 'manual' ? '手動自選' : '搖獎機'}</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playClick();
-                            onDeleteTicket(tk.id);
-                            setCheckResults((prev) =>
-                              prev ? prev.filter((r) => r.ticket.id !== tk.id) : null
-                            );
-                          }}
-                          aria-label="刪除此組號碼"
-                          className="min-w-[38px] min-h-[38px] flex items-center justify-center text-[#8A6D53] hover:text-[#E85D4A] cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {pendingDeleteId === tk.id ? (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playClick();
+                                onDeleteTicket(tk.id);
+                                setCheckResults((prev) =>
+                                  prev ? prev.filter((r) => r.ticket.id !== tk.id) : null
+                                );
+                                setPendingDeleteId(null);
+                              }}
+                              className="min-h-[44px] min-w-[44px] px-2.5 bg-[#E85D4A] hover:bg-[#EF6B59] text-[#FFFDF7] text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer"
+                            >
+                              確認刪除
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playClick();
+                                setPendingDeleteId(null);
+                              }}
+                              className="min-h-[44px] min-w-[44px] px-2.5 bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              setPendingDeleteId(tk.id);
+                            }}
+                            aria-label="刪除此組號碼"
+                            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#8A6D53] hover:text-[#E85D4A] cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
 
                       <TicketBallRow
@@ -421,9 +449,9 @@ export const VaultAndCheckPanel: React.FC<VaultAndCheckPanelProps> = ({
 
                           {summary.matches.length > 0 && (
                             <div className="space-y-1.5 pt-1 border-t border-[#D6C2A1]">
-                              {summary.matches.slice(0, 4).map((m) => (
+                              {summary.matches.slice(0, 4).map((m, mIdx) => (
                                 <div
-                                  key={`${tk.id}-${m.draw.period}`}
+                                  key={`${tk.id}-${m.draw.period}-${mIdx}`}
                                   className="text-[11px] font-body text-[#3E2A1E] space-y-1"
                                 >
                                   <div className="flex items-center justify-between tabular-nums">

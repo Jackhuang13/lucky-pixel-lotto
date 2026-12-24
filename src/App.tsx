@@ -9,10 +9,16 @@ import {
 import {
   analyzeHistory,
   checkTicketAgainstDraws,
+  computeTicketStats,
   GAME_CONFIG,
   generateTickets,
+  secureRandomInt,
 } from './engine/lotteryEngine';
-import { buildHistoricalArchive, generateVirtualDraw } from './data/historicalDraws';
+import {
+  buildHistoricalArchive,
+  generateVirtualDraw,
+  MAX_CUSTOM_DRAWS_PER_GAME,
+} from './data/historicalDraws';
 import { soundEngine } from './audio/soundEngine';
 import { MachinePhase, PixelMachineCanvas } from './components/PixelMachineCanvas';
 import { TitleScreen } from './components/TitleScreen';
@@ -22,6 +28,7 @@ import { HistoryAnalysisPanel } from './components/HistoryAnalysisPanel';
 import { VaultAndCheckPanel } from './components/VaultAndCheckPanel';
 import { PrizeModal } from './components/PrizeModal';
 import { LandscapeGuardOverlay } from './components/LandscapeGuardOverlay';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   Volume2,
   VolumeX,
@@ -35,6 +42,7 @@ import {
   Bookmark,
   Check,
   Trophy,
+  X,
 } from 'lucide-react';
 
 type ScreenState = 'TITLE' | 'PLAYING';
@@ -48,11 +56,193 @@ const STORAGE_KEYS = {
   PERIOD_COUNT: 'lucky_pixel_lotto_periods_v1',
 };
 
-function loadJson<T>(key: string, fallback: T): T {
+const MAX_SAVED_TICKETS = 200;
+const MAX_LABEL_LENGTH = 30;
+const MAX_PERIOD_LENGTH = 24;
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isValidGameType(v: unknown): v is GameType {
+  return v === 'power' || v === 'lotto';
+}
+
+function isValidRatioMode(v: unknown): v is FilterOptions['oddEvenMode'] {
+  return v === 'any' || v === 'no_extreme' || v === 'balanced';
+}
+
+function sanitizePeriodCount(raw: unknown, fallback: number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(5, Math.min(200, Math.floor(n)));
+}
+
+function sanitizeFilterOptions(raw: unknown, game: GameType): FilterOptions {
+  const defaults = GAME_CONFIG[game].defaultFilters;
+  const maxPossibleSum = game === 'power' ? 213 : 279;
+  if (!isPlainObject(raw)) return { ...defaults };
+
+  const minSumRaw = typeof raw.minSum === 'number' ? raw.minSum : defaults.minSum;
+  const maxSumRaw = typeof raw.maxSum === 'number' ? raw.maxSum : defaults.maxSum;
+  const minSum = Number.isFinite(minSumRaw)
+    ? Math.max(21, Math.min(maxPossibleSum, Math.floor(minSumRaw)))
+    : defaults.minSum;
+  const maxSum = Number.isFinite(maxSumRaw)
+    ? Math.max(minSum, Math.min(maxPossibleSum, Math.floor(maxSumRaw)))
+    : defaults.maxSum;
+
+  return {
+    enableSumRange:
+      typeof raw.enableSumRange === 'boolean' ? raw.enableSumRange : defaults.enableSumRange,
+    minSum,
+    maxSum,
+    enableStrictDoubleConsecutive:
+      typeof raw.enableStrictDoubleConsecutive === 'boolean'
+        ? raw.enableStrictDoubleConsecutive
+        : defaults.enableStrictDoubleConsecutive,
+    oddEvenMode: isValidRatioMode(raw.oddEvenMode) ? raw.oddEvenMode : defaults.oddEvenMode,
+    bigSmallMode: isValidRatioMode(raw.bigSmallMode) ? raw.bigSmallMode : defaults.bigSmallMode,
+    enableSameLastDigit:
+      typeof raw.enableSameLastDigit === 'boolean'
+        ? raw.enableSameLastDigit
+        : defaults.enableSameLastDigit,
+    preferHotNumbers:
+      typeof raw.preferHotNumbers === 'boolean' ? raw.preferHotNumbers : defaults.preferHotNumbers,
+  };
+}
+
+function sanitizeFiltersByGame(raw: unknown): Record<GameType, FilterOptions> {
+  if (!isPlainObject(raw)) {
+    return {
+      power: { ...GAME_CONFIG.power.defaultFilters },
+      lotto: { ...GAME_CONFIG.lotto.defaultFilters },
+    };
+  }
+  return {
+    power: sanitizeFilterOptions(raw.power, 'power'),
+    lotto: sanitizeFilterOptions(raw.lotto, 'lotto'),
+  };
+}
+
+function sanitizeZone1(raw: unknown, max: number): number[] | null {
+  if (!Array.isArray(raw) || raw.length !== 6) return null;
+  const seen = new Set<number>();
+  for (const item of raw) {
+    if (typeof item !== 'number' || !Number.isInteger(item) || item < 1 || item > max) {
+      return null;
+    }
+    seen.add(item);
+  }
+  if (seen.size !== 6) return null;
+  return Array.from(seen).sort((a, b) => a - b);
+}
+
+function sanitizeTicket(raw: unknown): LotteryTicket | null {
+  if (!isPlainObject(raw) || !isValidGameType(raw.game)) return null;
+  const cfg = GAME_CONFIG[raw.game];
+  const zone1 = sanitizeZone1(raw.zone1, cfg.zone1Max);
+  if (!zone1) return null;
+
+  let zone2: number | null = null;
+  if (raw.game === 'power') {
+    if (
+      typeof raw.zone2 !== 'number' ||
+      !Number.isInteger(raw.zone2) ||
+      raw.zone2 < 1 ||
+      raw.zone2 > cfg.zone2Max
+    ) {
+      return null;
+    }
+    zone2 = raw.zone2;
+  }
+
+  if (typeof raw.id !== 'string' || raw.id.length === 0 || raw.id.length > 80) return null;
+  const createdAt =
+    typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now();
+  const source: LotteryTicket['source'] = raw.source === 'manual' ? 'manual' : 'machine';
+  const label =
+    typeof raw.label === 'string' ? raw.label.trim().slice(0, MAX_LABEL_LENGTH) : undefined;
+
+  return {
+    id: raw.id,
+    game: raw.game,
+    zone1,
+    zone2,
+    createdAt,
+    ...(label ? { label } : {}),
+    source,
+    // Recompute stats rather than trusting persisted values
+    stats: computeTicketStats(zone1, raw.game),
+  };
+}
+
+function sanitizeSavedTickets(raw: unknown): LotteryTicket[] {
+  if (!Array.isArray(raw)) return [];
+  const result: LotteryTicket[] = [];
+  for (const item of raw) {
+    const tk = sanitizeTicket(item);
+    if (tk) result.push(tk);
+    if (result.length >= MAX_SAVED_TICKETS) break;
+  }
+  return result;
+}
+
+function sanitizeHistoricalDraw(raw: unknown, expectedGame: GameType): HistoricalDraw | null {
+  if (!isPlainObject(raw) || raw.game !== expectedGame) return null;
+  const cfg = GAME_CONFIG[expectedGame];
+  const zone1 = sanitizeZone1(raw.zone1, cfg.zone1Max);
+  if (!zone1) return null;
+  if (
+    typeof raw.zone2 !== 'number' ||
+    !Number.isInteger(raw.zone2) ||
+    raw.zone2 < 1 ||
+    raw.zone2 > cfg.zone2Max ||
+    (expectedGame === 'lotto' && zone1.includes(raw.zone2))
+  ) {
+    return null;
+  }
+  const period =
+    typeof raw.period === 'string' && raw.period.trim().length > 0
+      ? raw.period.trim().slice(0, MAX_PERIOD_LENGTH)
+      : '自訂';
+  const date =
+    typeof raw.date === 'string' && raw.date.trim().length > 0
+      ? raw.date.trim().slice(0, 20)
+      : '';
+  return {
+    period,
+    date,
+    game: expectedGame,
+    zone1,
+    zone2: raw.zone2,
+  };
+}
+
+function sanitizeCustomDrawsByGame(raw: unknown): Record<GameType, HistoricalDraw[]> {
+  if (!isPlainObject(raw)) return { power: [], lotto: [] };
+  const sanitizeList = (list: unknown, g: GameType): HistoricalDraw[] => {
+    if (!Array.isArray(list)) return [];
+    const out: HistoricalDraw[] = [];
+    for (const item of list) {
+      const draw = sanitizeHistoricalDraw(item, g);
+      if (draw) out.push(draw);
+      if (out.length >= MAX_CUSTOM_DRAWS_PER_GAME) break;
+    }
+    return out;
+  };
+  return {
+    power: sanitizeList(raw.power, 'power'),
+    lotto: sanitizeList(raw.lotto, 'lotto'),
+  };
+}
+
+function loadJsonValidated<T>(key: string, fallback: T, validator: (raw: unknown) => T): T {
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    if (!raw || raw.length > 250_000) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    return validator(parsed);
   } catch {
     return fallback;
   }
@@ -69,30 +259,35 @@ export default function App() {
   const [sfxOn, setSfxOn] = useState(true);
   const [vibrateOn, setVibrateOn] = useState(true);
 
-  // Per-game checkable filter options (initialized from plan defaults)
+  // Per-game checkable filter options (initialized from plan defaults with runtime validation)
   const [filtersByGame, setFiltersByGame] = useState<Record<GameType, FilterOptions>>(() =>
-    loadJson<Record<GameType, FilterOptions>>(STORAGE_KEYS.FILTERS, {
-      power: { ...GAME_CONFIG.power.defaultFilters },
-      lotto: { ...GAME_CONFIG.lotto.defaultFilters },
-    })
+    loadJsonValidated(
+      STORAGE_KEYS.FILTERS,
+      {
+        power: { ...GAME_CONFIG.power.defaultFilters },
+        lotto: { ...GAME_CONFIG.lotto.defaultFilters },
+      },
+      sanitizeFiltersByGame
+    )
   );
   const [batchCount, setBatchCount] = useState<number>(1);
 
   // Historical draw state (N periods + optional user-imported draws)
   const [loadedPeriodCount, setLoadedPeriodCount] = useState<number>(() =>
-    loadJson<number>(STORAGE_KEYS.PERIOD_COUNT, 30)
+    loadJsonValidated(STORAGE_KEYS.PERIOD_COUNT, 30, (raw) => sanitizePeriodCount(raw, 30))
   );
   const [customDrawsByGame, setCustomDrawsByGame] = useState<Record<GameType, HistoricalDraw[]>>(
     () =>
-      loadJson<Record<GameType, HistoricalDraw[]>>(STORAGE_KEYS.CUSTOM_DRAWS, {
-        power: [],
-        lotto: [],
-      })
+      loadJsonValidated(
+        STORAGE_KEYS.CUSTOM_DRAWS,
+        { power: [], lotto: [] },
+        sanitizeCustomDrawsByGame
+      )
   );
 
   // Saved tickets vault
   const [savedTickets, setSavedTickets] = useState<LotteryTicket[]>(() =>
-    loadJson<LotteryTicket[]>(STORAGE_KEYS.SAVED_TICKETS, [])
+    loadJsonValidated(STORAGE_KEYS.SAVED_TICKETS, [], sanitizeSavedTickets)
   );
 
   // Machine draw choreography state
@@ -330,8 +525,12 @@ export default function App() {
       showToast('這組號碼已經在收藏庫中囉！');
       return;
     }
+    if (savedTickets.length >= MAX_SAVED_TICKETS) {
+      showToast(`收藏庫已達上限（${MAX_SAVED_TICKETS} 組），請先刪除舊號碼。`);
+      return;
+    }
     soundEngine.playSaveTicket();
-    setSavedTickets((prev) => [ticket, ...prev]);
+    setSavedTickets((prev) => [ticket, ...prev].slice(0, MAX_SAVED_TICKETS));
     showToast('已收藏到號碼庫！');
   };
 
@@ -341,9 +540,15 @@ export default function App() {
       showToast('目前全部組數皆已收藏！');
       return;
     }
+    const remaining = MAX_SAVED_TICKETS - savedTickets.length;
+    if (remaining <= 0) {
+      showToast(`收藏庫已達上限（${MAX_SAVED_TICKETS} 組），請先刪除舊號碼。`);
+      return;
+    }
+    const toAdd = unsaved.slice(0, remaining);
     soundEngine.playSaveTicket();
-    setSavedTickets((prev) => [...unsaved, ...prev]);
-    showToast(`已收藏 ${unsaved.length} 組號碼！`);
+    setSavedTickets((prev) => [...toAdd, ...prev].slice(0, MAX_SAVED_TICKETS));
+    showToast(`已收藏 ${toAdd.length} 組號碼！`);
   };
 
   const handleQuickCheckTicket = (ticket: LotteryTicket) => {
@@ -364,7 +569,7 @@ export default function App() {
   const handleVirtualDrawCheck = () => {
     const gameTickets = savedTickets.filter((t) => t.game === game);
     if (gameTickets.length === 0) return;
-    const vDraw = generateVirtualDraw(game, `模擬第 ${Math.floor(100 + Math.random() * 899)} 期`);
+    const vDraw = generateVirtualDraw(game, `模擬第 ${100 + secureRandomInt(900)} 期`);
     const summaries = gameTickets.map((tk) => checkTicketAgainstDraws(tk, [vDraw]));
     const anyWin = summaries.some((s) => s.totalWinningDraws > 0);
     if (anyWin) {
@@ -437,7 +642,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleQuickCheckTicket(featuredTicket)}
-                className="min-h-[34px] px-2.5 bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                className="min-h-[44px] min-w-[44px] px-3 bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1 whitespace-nowrap cursor-pointer"
               >
                 <Trophy className="w-3.5 h-3.5" />
                 快速對獎
@@ -445,7 +650,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSaveTicket(featuredTicket)}
-                className={`min-h-[34px] px-2.5 text-xs font-bold pixel-btn-sm flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                className={`min-h-[44px] min-w-[44px] px-3 text-xs font-bold pixel-btn-sm flex items-center gap-1 whitespace-nowrap cursor-pointer ${
                   isSaved(featuredTicket)
                     ? 'bg-[#48A868] text-[#FFFDF7]'
                     : 'bg-[#F5B041] text-[#3E2A1E] hover:bg-[#F7BE5C]'
@@ -478,9 +683,23 @@ export default function App() {
         />
 
         {relaxedNotice && (
-          <p className="text-[11px] text-[#B84B39] font-body">
-            提醒：部分自訂總和區間過窄，系統已自動放寬條件以確保順利出號。
-          </p>
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 pl-3 pr-1 py-1 bg-[#FADBD8] border-2 border-[#B84B39] text-xs text-[#7B241C] font-body"
+          >
+            <span>提醒：部分自訂總和區間過窄，系統已自動放寬條件以確保順利出號。</span>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setRelaxedNotice(false);
+              }}
+              aria-label="關閉提醒"
+              className="min-w-[44px] min-h-[44px] shrink-0 flex items-center justify-center text-[#7B241C] hover:bg-[#F5B7B1] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         )}
       </div>
 
@@ -514,7 +733,7 @@ export default function App() {
             setMobileTab('rules');
             setDesktopSideTab('rules');
           }}
-          className="text-[#B84B39] font-bold underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[44px] min-w-[44px] px-2 flex items-center justify-center text-[#B84B39] font-bold underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           調整
         </button>
@@ -530,7 +749,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleSaveAllBatch}
-              className="min-h-[34px] px-2.5 bg-[#48A868] text-[#FFFDF7] text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer"
+              className="min-h-[44px] min-w-[44px] px-3 bg-[#48A868] text-[#FFFDF7] text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer"
             >
               全部收藏
             </button>
@@ -555,7 +774,7 @@ export default function App() {
                   type="button"
                   onClick={() => handleSaveTicket(tk)}
                   aria-label="收藏此組號碼"
-                  className={`min-w-[38px] min-h-[38px] shrink-0 flex items-center justify-center pixel-btn-sm cursor-pointer ${
+                  className={`min-w-[44px] min-h-[44px] shrink-0 flex items-center justify-center pixel-btn-sm cursor-pointer ${
                     isSaved(tk)
                       ? 'bg-[#48A868] text-[#FFFDF7]'
                       : 'bg-[#FCECC9] text-[#3E2A1E] hover:bg-[#F5B041]'
@@ -604,7 +823,7 @@ export default function App() {
           onImportDraws={(customDraws) => {
             setCustomDrawsByGame((prev) => ({
               ...prev,
-              [game]: [...customDraws, ...(prev[game] || [])],
+              [game]: [...customDraws, ...(prev[game] || [])].slice(0, MAX_CUSTOM_DRAWS_PER_GAME),
             }));
             showToast(`已匯入 ${customDraws.length} 期獎號`);
           }}
@@ -627,7 +846,11 @@ export default function App() {
         savedTickets={savedTickets}
         draws={historicalDraws}
         onSaveManualTicket={(tk) => {
-          setSavedTickets((prev) => [tk, ...prev]);
+          if (savedTickets.length >= MAX_SAVED_TICKETS) {
+            showToast(`收藏庫已達上限（${MAX_SAVED_TICKETS} 組），請先刪除舊號碼。`);
+            return;
+          }
+          setSavedTickets((prev) => [tk, ...prev].slice(0, MAX_SAVED_TICKETS));
           showToast('已儲存自選幸運號碼！');
         }}
         onDeleteTicket={(id) => {
@@ -647,8 +870,8 @@ export default function App() {
 
   return (
     <div className="min-h-dvh w-full bg-pixel-cozy flex flex-col">
-      {/* Compact Game HUD Header (48px height, keeps mobile sticky budget well under 15%) */}
-      <header className="sticky top-0 z-30 h-12 bg-[#3E2A1E] text-[#FFFDF7] border-b-[3px] border-[#261810] px-2.5 sm:px-4 flex items-center justify-between gap-2">
+      {/* Compact Game HUD Header (>=44px touch targets) */}
+      <header className="sticky top-0 z-30 min-h-[56px] bg-[#3E2A1E] text-[#FFFDF7] border-b-[3px] border-[#261810] px-2 sm:px-4 py-1 flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -658,17 +881,17 @@ export default function App() {
               setScreen('TITLE');
             }}
             aria-label="回到標題畫面"
-            className="w-9 h-9 bg-[#5C412D] hover:bg-[#705038] flex items-center justify-center border-2 border-[#261810] shrink-0 cursor-pointer"
+            className="w-11 h-11 bg-[#5C412D] hover:bg-[#705038] flex items-center justify-center border-2 border-[#261810] shrink-0 cursor-pointer"
           >
             <Home className="w-4 h-4 text-[#FFE082]" />
           </button>
 
           {/* Compact Game Switcher */}
-          <div className="flex items-center bg-[#2A1C14] p-0.5 border-2 border-[#5C412D]">
+          <div className="flex items-center bg-[#2A1C14] border-2 border-[#5C412D]">
             <button
               type="button"
               onClick={() => handleSwitchGame('power')}
-              className={`h-7 px-2.5 text-xs font-bold whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] min-w-[44px] px-2.5 text-xs font-bold whitespace-nowrap cursor-pointer ${
                 game === 'power'
                   ? 'bg-[#E85D4A] text-[#FFFDF7]'
                   : 'text-[#D6C2A1] hover:text-[#FFFDF7]'
@@ -679,7 +902,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleSwitchGame('lotto')}
-              className={`h-7 px-2.5 text-xs font-bold whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] min-w-[44px] px-2.5 text-xs font-bold whitespace-nowrap cursor-pointer ${
                 game === 'lotto'
                   ? 'bg-[#48A868] text-[#FFFDF7]'
                   : 'text-[#D6C2A1] hover:text-[#FFFDF7]'
@@ -690,8 +913,9 @@ export default function App() {
           </div>
         </div>
 
-        {/* Audio & Haptic Quick Controls */}
+        {/* Audio, Haptic & PWA Install Controls */}
         <div className="flex items-center gap-1 shrink-0">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={() => {
@@ -702,7 +926,7 @@ export default function App() {
             }}
             aria-label={bgmOn ? '關閉背景音樂' : '開啟背景音樂'}
             title="背景音樂"
-            className={`w-9 h-9 flex items-center justify-center border-2 border-[#261810] cursor-pointer ${
+            className={`w-11 h-11 flex items-center justify-center border-2 border-[#261810] cursor-pointer ${
               bgmOn ? 'bg-[#F5B041] text-[#3E2A1E]' : 'bg-[#5C412D] text-[#A8927B]'
             }`}
           >
@@ -718,7 +942,7 @@ export default function App() {
             }}
             aria-label={sfxOn ? '關閉音效' : '開啟音效'}
             title="搖獎音效"
-            className={`w-9 h-9 flex items-center justify-center border-2 border-[#261810] cursor-pointer ${
+            className={`w-11 h-11 flex items-center justify-center border-2 border-[#261810] cursor-pointer ${
               sfxOn ? 'bg-[#48A868] text-[#FFFDF7]' : 'bg-[#5C412D] text-[#A8927B]'
             }`}
           >
@@ -734,7 +958,7 @@ export default function App() {
             }}
             aria-label={vibrateOn ? '關閉震動回饋' : '開啟震動回饋'}
             title="震動回饋"
-            className={`w-9 h-9 flex items-center justify-center border-2 border-[#261810] cursor-pointer ${
+            className={`w-11 h-11 flex items-center justify-center border-2 border-[#261810] cursor-pointer ${
               vibrateOn ? 'bg-[#7EC8E3] text-[#3E2A1E]' : 'bg-[#5C412D] text-[#A8927B]'
             }`}
           >
@@ -747,7 +971,7 @@ export default function App() {
       <main className="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-5 pt-4 pb-20 lg:pb-8">
         {/* Desktop 2-Column Studio Layout */}
         <div className="hidden lg:grid lg:grid-cols-[410px_1fr] lg:gap-6 items-start">
-          <div className="sticky top-16">{machineColumn}</div>
+          <div className="sticky top-[72px]">{machineColumn}</div>
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -824,13 +1048,21 @@ export default function App() {
         })}
       </nav>
 
-      {/* Subtle Floating Toast Feedback */}
+      {/* Dismissible Floating Toast Feedback */}
       {toastMsg && (
         <div
           role="status"
-          className="fixed bottom-16 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 px-4 py-2 bg-[#3E2A1E] text-[#FFFDF7] text-xs font-bold border-2 border-[#F5B041] shadow-md whitespace-nowrap"
+          className="fixed bottom-16 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 pl-4 pr-1 bg-[#3E2A1E] text-[#FFFDF7] text-xs font-bold border-2 border-[#F5B041] shadow-md flex items-center gap-1 whitespace-nowrap"
         >
-          {toastMsg}
+          <span>{toastMsg}</span>
+          <button
+            type="button"
+            onClick={() => setToastMsg(null)}
+            aria-label="關閉提示"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#FFE082] hover:bg-[#5C412D] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 

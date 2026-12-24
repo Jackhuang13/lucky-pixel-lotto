@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { GameType, HistoricalDraw } from '../types/lottery';
 import { analyzeHistory, GAME_CONFIG, padNum } from '../engine/lotteryEngine';
-import { parseImportedDraws } from '../data/historicalDraws';
+import { MAX_IMPORT_CHARS, parseImportedDraws } from '../data/historicalDraws';
 import { soundEngine } from '../audio/soundEngine';
 import { TicketBallRow } from './TicketBallRow';
-import { Upload, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
+import { Upload, Sparkles, ChevronDown, ChevronUp, X } from 'lucide-react';
 
 interface HistoryAnalysisPanelProps {
   game: GameType;
@@ -41,7 +41,7 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
   };
 
   const handleImportSubmit = () => {
-    const { draws: parsed, errors } = parseImportedDraws(importText, game);
+    const { draws: parsed, errors, truncated } = parseImportedDraws(importText, game);
     if (parsed.length === 0) {
       setImportFeedback(`格式不符，請每行輸入 7 個數字（第一區 6 碼 + ${game === 'power' ? '第二區 1 碼' : '特別號 1 碼'}）。`);
       return;
@@ -49,7 +49,10 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
     soundEngine.playSaveTicket();
     onImportDraws(parsed);
     setImportText('');
-    setImportFeedback(`已成功載入 ${parsed.length} 期獎號${errors > 0 ? `（略過 ${errors} 行無效資料）` : ''}！`);
+    const notes: string[] = [];
+    if (errors > 0) notes.push(`略過 ${errors} 行無效資料`);
+    if (truncated) notes.push('超過單次上限已自動截斷');
+    setImportFeedback(`已成功載入 ${parsed.length} 期獎號${notes.length > 0 ? `（${notes.join('，')}）` : ''}！`);
   };
 
   const visibleDraws = showAllRows ? draws : draws.slice(0, 12);
@@ -71,7 +74,7 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
               soundEngine.playClick();
               setShowImport((v) => !v);
             }}
-            className="min-h-[40px] px-3 py-1.5 bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] px-3 py-1.5 bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
             匯入獎號
@@ -87,7 +90,7 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
                 key={n}
                 type="button"
                 onClick={() => handleLoadN(n)}
-                className={`min-h-[42px] text-xs font-bold tabular-nums pixel-btn-sm cursor-pointer ${
+                className={`min-h-[44px] text-xs font-bold tabular-nums pixel-btn-sm cursor-pointer ${
                   loadedPeriodCount === n
                     ? 'bg-[#E85D4A] text-[#FFFDF7]'
                     : 'bg-[#FFFDF7] text-[#3E2A1E] hover:bg-[#FCECC9]'
@@ -105,12 +108,12 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
               max={200}
               value={customN}
               onChange={(e) => setCustomN(e.target.value)}
-              className="w-20 min-h-[38px] bg-[#FFFDF7] border-2 border-[#3E2A1E] px-2 text-sm font-bold text-center tabular-nums"
+              className="w-20 min-h-[44px] bg-[#FFFDF7] border-2 border-[#3E2A1E] px-2 text-sm font-bold text-center tabular-nums"
             />
             <button
               type="button"
               onClick={() => handleLoadN(Number(customN) || 30)}
-              className="min-h-[38px] px-3 bg-[#F5B041] text-[#3E2A1E] text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer"
+              className="min-h-[44px] px-3 bg-[#F5B041] text-[#3E2A1E] text-xs font-bold pixel-btn-sm whitespace-nowrap cursor-pointer"
             >
               套用載入
             </button>
@@ -125,6 +128,7 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
             </div>
             <textarea
               rows={3}
+              maxLength={MAX_IMPORT_CHARS}
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               placeholder={
@@ -134,16 +138,32 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
               }
               className="w-full bg-[#FFFDF7] border-2 border-[#3E2A1E] p-2 text-xs font-mono text-[#3E2A1E]"
             />
-            <div className="flex items-center justify-between gap-2">
+            <div className="space-y-2">
               <button
                 type="button"
                 onClick={handleImportSubmit}
-                className="min-h-[40px] px-4 bg-[#48A868] text-[#FFFDF7] text-xs font-bold pixel-btn-sm cursor-pointer"
+                className="min-h-[44px] px-4 bg-[#48A868] text-[#FFFDF7] text-xs font-bold pixel-btn-sm cursor-pointer"
               >
                 加入至歷史庫頂端
               </button>
               {importFeedback && (
-                <span className="text-xs text-[#3E2A1E] font-body">{importFeedback}</span>
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-2 pl-3 pr-1 py-1 bg-[#FFFDF5] border-2 border-[#3E2A1E] text-xs text-[#3E2A1E] font-body"
+                >
+                  <span>{importFeedback}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setImportFeedback(null);
+                    }}
+                    aria-label="關閉匯入提示"
+                    className="min-w-[44px] min-h-[44px] shrink-0 flex items-center justify-center text-[#3E2A1E] hover:bg-[#FCECC9] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -160,7 +180,7 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
               soundEngine.playToggle(true);
               onApplyHotBoost();
             }}
-            className="min-h-[38px] px-3 bg-[#F5B041] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            className="min-h-[44px] px-3 bg-[#F5B041] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center gap-1 whitespace-nowrap cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5" />
             啟用熱號加權
@@ -308,8 +328,8 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
         </div>
 
         <div className="divide-y-2 divide-[#E6D6B8]">
-          {visibleDraws.map((draw) => (
-            <div key={`${draw.period}-${draw.date}`} className="py-2.5 space-y-1.5">
+          {visibleDraws.map((draw, idx) => (
+            <div key={`${draw.period}-${draw.date}-${idx}`} className="py-2.5 space-y-1.5">
               <div className="flex items-center justify-between text-xs text-[#7D5E46] font-body tabular-nums">
                 <span className="font-bold text-[#3E2A1E]">第 {draw.period} 期</span>
                 <span>{draw.date}</span>
@@ -331,7 +351,7 @@ export const HistoryAnalysisPanel: React.FC<HistoryAnalysisPanelProps> = ({
               soundEngine.playClick();
               setShowAllRows((v) => !v);
             }}
-            className="w-full min-h-[42px] bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center justify-center gap-1 cursor-pointer"
+            className="w-full min-h-[44px] bg-[#FCECC9] hover:bg-[#F5DFAD] text-[#3E2A1E] text-xs font-bold pixel-btn-sm flex items-center justify-center gap-1 cursor-pointer"
           >
             {showAllRows ? (
               <>
