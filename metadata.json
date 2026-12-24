@@ -1,0 +1,8 @@
+{
+  "name": "幸運搖搖樂 · 威力彩像素產生器",
+  "description": "溫馨可愛的 2D 直式像素風威力彩與大樂透精華池搖獎機遊戲，支援流暢搖獎動畫、晶片音效與震動回饋、N期歷史獎號幸運分析、自選號儲存與多期自動對獎。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
